@@ -97,3 +97,36 @@ def filter_items(items, keywords, max_items):
         keys = [k.lower() for k in keywords if k.strip()]
         items = [i for i in items if any(k in (i.get("organization", "") + " " + i.get("title", "")).lower() for k in keys)]
     return items[:max_items]
+
+
+def parse_api_job(job):
+    """Map one Teletalk Alljobs published-jobs API item to output schema."""
+    vacancy = job.get("vacancy")
+    try:
+        openings = int(vacancy) if vacancy is not None else None
+    except (TypeError, ValueError):
+        openings = None
+    job_id = job.get("job_primary_id")
+    org_id = job.get("organization_id")
+    detail = None
+    if org_id and job_id:
+        detail = f"https://alljobs.teletalk.com.bd/jobs/government/{org_id}?jobId={job_id}"
+    return {
+        "organization": job.get("org_name") or "",
+        "organizationBn": job.get("org_name_bn"),
+        "title": job.get("job_title") or "",
+        "titleBn": job.get("job_title_bn"),
+        "jobId": job.get("job_id"),
+        "openings": openings,
+        "vacancyNotSpecific": bool(job.get("vacancy_not_specific")),
+        "deadline": job.get("deadline_date"),
+        "publishedDate": job.get("published_date"),
+        "applyUrl": job.get("application_site_url"),
+        "detailUrl": detail,
+        "jobType": job.get("job_type"),
+        "location": job.get("job_location"),
+        "salary": job.get("salary"),
+        "source": "Teletalk Alljobs",
+        "sourceUrl": "https://alljobs.teletalk.com.bd/",
+        "status": job.get("status") or "listed",
+    }

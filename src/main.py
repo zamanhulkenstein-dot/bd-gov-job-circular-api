@@ -4,7 +4,7 @@ import hashlib
 import httpx
 from apify import Actor
 
-from parser import filter_items, parse_alljobs_home, parse_notice_page
+from parser import filter_items, parse_api_job, parse_notice_page
 
 HEADERS = {"User-Agent": "BDGovJobCircularAPI/1.0 (+https://apify.com) public-notice-reader"}
 
@@ -26,11 +26,33 @@ async def main():
         items = []
         async with httpx.AsyncClient() as client:
             if include_alljobs:
-                try:
-                    html = await fetch(client, "https://alljobs.teletalk.com.bd/")
-                    items += parse_alljobs_home(html)
-                except Exception as e:
-                    Actor.log.warning(f"Alljobs fetch failed: {e}")
+                # Alljobs homepage is a JS app; listings come from its public JSON API.
+                search_terms = keywords or [""]
+                seen_ids = set()
+                for term in search_terms:
+                    page = 1
+                    while len(items) < max_items and page <= 30:
+                        url = "https://alljobs.teletalk.com.bd/api/v1/published-jobs/search"
+                        try:
+                            r = await client.get(url, params={"searchKeyword": term, "page": page},
+                                                 headers={**HEADERS, "Accept": "application/json"},
+                                                 follow_redirects=True, timeout=30)
+                            r.raise_for_status()
+                            data = r.json()
+                        except Exception as e:
+                            Actor.log.warning(f"Alljobs API failed term={term!r} page={page}: {e}")
+                            break
+                        jobs = data.get("govtJobs") or []
+                        if not jobs:
+                            break
+                        for job in jobs:
+                            jid = job.get("job_primary_id") or job.get("job_id")
+                            if jid in seen_ids:
+                                continue
+                            seen_ids.add(jid)
+                            items.append(parse_api_job(job))
+                        page += 1
+                        await asyncio.sleep(0.5)  # be polite to the official API
             for url in notice_urls[:20]:
                 try:
                     html = await fetch(client, url)
@@ -39,7 +61,8 @@ async def main():
                     Actor.log.warning(f"Notice fetch failed {url}: {e}")
                 await asyncio.sleep(1)  # be polite to official sites
 
-        items = filter_items(items, keywords, max_items)
+        # API already applied keyword search; local filter would drop valid matches.
+        items = items[:max_items] if include_alljobs else filter_items(items, keywords, max_items)
         for item in items:
             result = await Actor.charge(
                 event_name="circular-result",
